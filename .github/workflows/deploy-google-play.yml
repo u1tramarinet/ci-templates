@@ -1,0 +1,76 @@
+name: Reusable Deploy to Google Play
+
+on:
+  workflow_call:
+    inputs:
+      package-name:
+        required: true
+        type: string
+      track:
+        required: false
+        type: string # internal(内部テスト)/alpha(クローズドテスト)
+        default: 'internal' # 内部テストをデフォルトに設定
+      java-version:
+        required: false
+        type: string
+        default: '17'
+      releaseArtifactPath:
+        required: false
+        type: string
+        default: app/build/outputs/bundle/release
+      releaseArtifactFileName:
+        required: false
+        type: string
+        default: app-release
+    secrets:
+      KEYSTORE_BASE64:
+        required: true
+      KEYSTORE_PASSWORD:
+        required: true
+      KEY_ALIAS:
+        required: true
+      KEY_PASSWORD:
+        required: true
+      PLAY_SERVICE_ACCOUNT_JSON:
+        required: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ inputs.java-version }}
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode Keystore
+        run: |
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > ${{ runner.temp }}/release.jks
+
+      - name: Run Unit Tests
+        run: ./gradlew testReleaseUnitTest
+
+      - name: Build Release AAB
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release.jks
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: ./gradlew bundleRelease
+
+      - name: Upload to Google Play
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: ${{ inputs.package-name }}
+          releaseFiles: ${{ inputs.releaseArtifactPath }}/${{ inputs.releaseArtifactFileName }}.aab
+          track: ${{ inputs.track }}
+          status: completed # draft にすると下書き保存、completed でテスターへ即公開手続き
